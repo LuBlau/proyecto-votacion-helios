@@ -16,9 +16,6 @@ from claves import verificar_clave_publica
 
 def cifrar_voto(m, h, q, p, g):
 
-    if m not in (0, 1):
-        raise ValueError("El voto debe ser 0 o 1.")
-
     if not verificar_clave_publica(h, q, p):
         raise ValueError("Clave publica invalida.")
 

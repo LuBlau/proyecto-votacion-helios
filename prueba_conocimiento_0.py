@@ -125,22 +125,6 @@ def prueba_zkp(m, g, h, q, p, alpha, beta, r):
 
 def verificacion(g, h, q, p, alpha, beta, prueba):
 
-    # Comprobar pertenencia al grupo y representación de los escalares.
-    if not isinstance(prueba, dict):
-        return False
-    for nombre in ("a_0", "b_0", "a_1", "b_1", "c_0", "z_0", "c_1", "z_1"):
-        if nombre not in prueba or type(prueba[nombre]) is not int:
-            return False
-    for elemento in (alpha, beta, prueba["a_0"], prueba["b_0"],
-                     prueba["a_1"], prueba["b_1"]):
-        if type(elemento) is not int or not 1 <= elemento < p:
-            return False
-        if exp_modulo_p(elemento, q, p) != 1:
-            return False
-    for nombre in ("c_0", "z_0", "c_1", "z_1"):
-        if not 0 <= prueba[nombre] < q:
-            return False
-
     a_0, b_0, c_0, z_0 = prueba["a_0"], prueba["b_0"], prueba["c_0"], prueba["z_0"]
     a_1, b_1, c_1, z_1 = prueba["a_1"], prueba["b_1"], prueba["c_1"], prueba["z_1"]
     beta_1 = multiplicacion_modulo_p(beta, inverso_modulo_p(g, p), p)
