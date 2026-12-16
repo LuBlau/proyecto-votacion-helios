@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini-Helios: vota en clase</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--fondo:#f5f6ff;--tinta:#17153b;--azul:#3346ff;--coral:#ff4d6d;--sol:#ffd43b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fondo);color:var(--tinta);font:17px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:24px 18px 60px}
+h1{font-size:clamp(2rem,8vw,3.2rem);line-height:1.02;margin:.3em 0 .6em;overflow-wrap:anywhere}
+input{width:100%;font:inherit;padding:14px;border:2px solid var(--tinta);border-radius:10px;background:#fff;margin-bottom:12px}
+button{font:inherit;font-weight:800;width:100%;padding:16px;border:2px solid var(--tinta);border-radius:10px;background:var(--sol);color:var(--tinta);box-shadow:4px 4px 0 var(--tinta);margin:8px 0;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--azul);outline-offset:3px}
+.opcion{display:flex;gap:18px;align-items:center;text-align:left;font-size:1.6rem;padding:24px 20px;background:#fff;--c:var(--azul)}
+.opcion+.opcion{--c:var(--coral)}
+.opcion i{flex:none;width:48px;height:48px;border:4px solid var(--c);border-radius:8px;display:grid;place-items:center;font-style:normal;font-size:2.4rem;line-height:1;color:var(--c)}
+.opcion[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:none;transform:translate(4px,4px)}
+.opcion[aria-pressed=true] i{background:#fff;border-color:#fff}
+.opcion[aria-pressed=true] i::after{content:"✕"}
+.barra{height:52px;border-radius:8px;background:var(--azul);min-width:6px;margin:4px 0 18px}
+.sello{font-family:ui-monospace,monospace;font-size:1.6rem;background:#fff;border:3px dashed var(--azul);padding:14px;text-align:center}
+#qr{background:#fff;padding:16px;width:max-content;margin:16px auto}
+#aviso{position:sticky;bottom:0;background:var(--tinta);color:#fff;padding:12px 18px;text-align:center}
+#aviso:empty{display:none}
+li{overflow-wrap:anywhere}
+</style></head><body><main id="app">Cargando…</main><div id="aviso" role="status"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const rol = location.search.includes("presentador") ? "presentador" : location.search.includes("admin") ? "admin" : "votante";
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const aviso = t => $("#aviso").textContent = t;
+const guardado = k => { try { return localStorage.getItem(k) } catch { return null } };
+const guardar = (k, v) => localStorage.setItem(k, v);
+let est, estTxt, firma, motorP, eleccionVoto = null;
+
+async function pedir(url, opciones) {
+  const r = await fetch(url, opciones), t = await r.text();
+  if (!r.ok) { let m; try { m = JSON.parse(t).error } catch {} throw Error(m || "Error del servidor " + r.status) }
+  return t;
+}
+// Los números grandes viajan como texto: solo Python los interpreta.
+const enviar = cuerpo => pedir("/api", { method: "POST", body: cuerpo });
+
+function motor() {
+  return motorP ||= (async () => {
+    await new Promise((ok, mal) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"; s.onload = ok; s.onerror = mal; document.head.append(s) });
+    const py = await loadPyodide();
+    for (const m of ["parametros", "claves", "elgamal", "prueba_conocimiento_0", "escrutinio"])
+      py.FS.writeFile(m + ".py", await pedir("/api?py=" + m));
+    py.runPython("import sys,types,json,importlib\nsys.modules['gmpy2']=types.ModuleType('gmpy2')\nsys.path.insert(0,'.')\nimportlib.invalidate_caches()\nimport escrutinio as E");
+    return py;
+  })().catch(e => { motorP = null; throw e });
+}
+async function python(codigo, datos = {}) {
+  const py = await motor();
+  for (const [k, v] of Object.entries(datos)) py.globals.set(k, v);
+  await new Promise(r => setTimeout(r, 50));
+  return py.runPython(codigo);
+}
+async function hacer(boton, mensaje, fn) {
+  boton.disabled = true; aviso(mensaje);
+  try { await fn(); aviso(""); firma = null; await actualizar() }
+  catch (e) { aviso(e.message || "Algo falló. Intenta de nuevo."); boton.disabled = false }
+}
+
+function pintar() {
+  const e = est.eleccion, app = $("#app");
+  if (rol === "presentador") return presentador(e, app);
+  if (!e) return app.innerHTML = "<h1>La elección aún no empieza</h1><p>Espera: esta página se actualiza sola.</p>";
+  if (e.resultado) return resultados(e, app);
+  if (rol === "admin") return admin(e, app);
+  const recibo = guardado("voto" + e.ronda);
+  if (recibo) return app.innerHTML = `<h1>Tu voto está en la urna</h1><p>Viajó cifrado. Este es tu rastreador; anótalo para buscarlo en los resultados.</p><p class="sello">${esc(recibo)}</p>`;
+  if (e.fase !== "abierta") return app.innerHTML = `<h1>${esc(e.pregunta)}</h1><p>${e.fase === "registro" ? "La votación todavía no abre." : "Votación cerrada. Falta que los administradores descifren."}</p>`;
+  eleccionVoto = null;
+  app.innerHTML = `<h1>${esc(e.pregunta)}</h1><input id="nombre" placeholder="Tu nombre y apellido" maxlength="40" autocomplete="name">
+    ${[e.opcion0, e.opcion1].map((o, i) => `<button class="opcion" aria-pressed="false" data-m="${i}"><i></i><span>${esc(o)}</span></button>`).join("")}
+    <button id="votar" disabled>Cifrar y enviar mi voto</button>`;
+  app.querySelectorAll(".opcion").forEach(b => b.onclick = () => {
+    eleccionVoto = +b.dataset.m; $("#votar").disabled = false;
+    app.querySelectorAll(".opcion").forEach(x => x.setAttribute("aria-pressed", x === b));
+  });
+  $("#votar").onclick = ev => hacer(ev.target, "Cifrando en tu dispositivo. Puede tardar unos segundos…", async () => {
+    const nombre = $("#nombre").value.trim();
+    if (!nombre) throw Error("Escribe tu nombre.");
+    const cuerpo = await python("v=E.cifrar(n,m,json.loads(s)['admins'])\njson.dumps({'accion':'votar','voto':v})", { n: nombre, m: eleccionVoto, s: estTxt });
+    await enviar(cuerpo);
+    guardar("voto" + e.ronda, await python("E.rastreador(v)"));
+  });
+  motor().catch(() => {});
+}
+
+function admin(e, app) {
+  const nombre = guardado("admin" + e.ronda);
+  const falta = e.fase === "cerrada" && est.admins.some(a => a.nombre === nombre && !a.listo);
+  app.innerHTML = `<h1>Administrador de clave</h1>` + (!nombre && e.fase === "registro"
+    ? `<input id="nombre" placeholder="Tu nombre" maxlength="40"><input id="codigo" type="password" placeholder="Código de administrador"><button id="ir">Generar y registrar mi clave</button>`
+    : falta ? `<p>${esc(nombre)}, aplica tu clave a la suma cifrada.</p><input id="codigo" type="password" placeholder="Código de administrador"><button id="ir">Descifrar mi parte</button>`
+    : `<p>${nombre ? "Tu clave privada está guardada solo en este dispositivo. No borres los datos del navegador." : "El registro de claves ya cerró."}</p>`);
+  if ($("#ir")) $("#ir").onclick = ev => hacer(ev.target, "Calculando en tu dispositivo…", async () => {
+    const codigo = $("#codigo").value;
+    if (!nombre) {
+      const n = $("#nombre").value.trim().replace(/\s+/g, " ");
+      const x = await python("str(E.generar_claves(E.q,E.p,E.g)[0])");
+      await enviar(await python("json.dumps({'accion':'admin','nombre':n,'codigo':c,'h':E.exp(E.g,int(x),E.p)})", { n, c: codigo, x }));
+      guardar("x" + e.ronda, x); guardar("admin" + e.ronda, n);
+    } else {
+      const t = await pedir("/api?tablero=1");
+      await enviar(await python("json.dumps({'accion':'parcial','nombre':n,'codigo':c,'parcial':E.descifrar_parcial(int(x),json.loads(t)['votos'])})", { n: nombre, c: codigo, x: guardado("x" + e.ronda), t }));
+    }
+  });
+}
+
+function presentador(e, app) {
+  const url = location.origin + "/";
+  app.innerHTML = `<h1>${e ? esc(e.pregunta) : "Prepara la elección"}</h1>` + (e ? `
+    <div id="qr"></div><p style="text-align:center">${esc(url)}</p>
+    <p><b>${est.votos}</b> votos en la urna. Administradores: ${est.admins.map(a => esc(a.nombre) + (a.listo ? " ✓" : "")).join(", ") || "ninguno todavía"}</p>
+    <p>Los administradores entran a ${esc(url)}?admin</p>` : "") + `
+    <input id="codigo" type="password" placeholder="Clave del presentador" value="${esc($("#codigo")?.value || "")}">
+    ${e?.fase === "registro" ? '<button data-f="abierta">Abrir votación</button>' : ""}
+    ${e?.fase === "abierta" ? '<button data-f="cerrada">Cerrar votación</button>' : ""}
+    <div id="res"></div>
+    <details ${e ? "" : "open"}><summary>Nueva elección (borra la actual)</summary>
+    <input id="pregunta" placeholder="Pregunta"><input id="o0" placeholder="Primera opción"><input id="o1" placeholder="Segunda opción"><button id="nueva">Crear elección</button></details>`;
+  if (e) new QRCode($("#qr"), { text: url, width: 220, height: 220 });
+  if (e?.resultado) resultados(e, $("#res"));
+  app.querySelectorAll("[data-f]").forEach(b => b.onclick = () => hacer(b, "Cambiando de fase…", () => enviar(JSON.stringify({ accion: "fase", fase: b.dataset.f, codigo: $("#codigo").value }))));
+  $("#nueva").onclick = ev => hacer(ev.target, "Creando…", () => enviar(JSON.stringify({ accion: "nueva", codigo: $("#codigo").value, pregunta: $("#pregunta").value, opcion0: $("#o0").value, opcion1: $("#o1").value })));
+}
+
+function resultados(e, caja) {
+  const r = e.resultado;
+  caja.innerHTML = `<h1>Resultados</h1>` + [[e.opcion0, r.opcion0, "--azul"], [e.opcion1, r.opcion1, "--coral"]].map(([o, n, c]) => {
+    const pc = r.total ? Math.round(100 * n / r.total) : 0;
+    return `<div><b>${esc(o)}</b>: ${n} (${pc}%)</div><div class="barra" style="width:${pc}%;background:var(${c})"></div>`;
+  }).join("") + `<p>${r.total} votos sumados sin abrir ninguno por separado.</p>
+    <button id="auditar">Auditar en mi dispositivo</button>
+    <details><summary>Rastreadores publicados</summary><ul>${r.boletas.map(([n, h]) => `<li>${esc(n)}: ${esc(h)}</li>`).join("")}</ul></details>`;
+  $("#auditar").onclick = async ev => {
+    ev.target.disabled = true; aviso("Verificando cada prueba. La pantalla puede pausarse…");
+    try {
+      const t = await pedir("/api?tablero=1");
+      const ok = await python("json.loads(t)['eleccion']['resultado']==E.auditar(json.loads(t))", { t });
+      aviso(ok ? "Auditoría correcta: el resultado coincide con el registro." : "El resultado publicado NO coincide.");
+    } catch (x) { aviso("La auditoría falló: " + x.message.split("\n").slice(-2).join(" ")) }
+  };
+}
+
+async function actualizar() {
+  estTxt = await pedir("/api"); est = JSON.parse(estTxt);
+  const e = est.eleccion;
+  const nueva = JSON.stringify([e?.ronda, e?.fase, !!e?.resultado, rol === "presentador" ? est.admins.map(a => [a.nombre, a.listo]) : rol === "admin" && est.admins.find(a => a.nombre === guardado("admin" + e?.ronda))?.listo, rol === "presentador" ? est.votos : 0]);
+  if (nueva !== firma) { firma = nueva; pintar() }
+}
+(async function ciclo() {
+  try { await actualizar() } catch (e) { aviso(e.message) }
+  setTimeout(ciclo, 4000);
+})();
+</script></body></html>
