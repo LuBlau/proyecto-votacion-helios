@@ -151,3 +151,28 @@ La aplicación web permite realizar una elección real en vivo con múltiples di
    Cada administrador publica $d_j = A^{x_j} \bmod p$ junto con una prueba de Chaum-Pedersen de igualdad de logaritmos discretos ($\log_g(h_j) = \log_A(d_j)$). Finalmente, se recupera el conteo exponencial:
    $$g^{\sum m_i} = B \cdot \left(\prod_{j=1}^k d_j\right)^{-1} \bmod p$$
    resolviendo el total de votos por la opción `1` ($\sum m_i$) mediante búsqueda secuencial acotada por $N$.
+
+   ## Simulador Electoral, Auditoría Pública y Pruebas de Carga (Valor Agregado)
+
+Este módulo complementa el prototipo base de **Mini-Helios** incorporando una simulación completa de elección a **512 bits**, filtrado automatizado de boletas fraudulentas y un **auditor independiente** que verifica la integridad pública de la urna sin acceder a la clave privada.
+
+### Estructura de archivos
+
+* **`parametros.py` y `claves.py`**: Generación de primos seguros ($p = 2q + 1$), subgrupo de orden $q$, operaciones modulares y par de claves $(x, h)$.
+* **`elgamal.py`**: Cifrado ElGamal exponencial $(\alpha, \beta) = (g^r, g^m \cdot h^r)$ y descifrado de la máscara.
+* **`prueba_conocimiento_0.py`**: Protocolo $\Sigma$ de Chaum-Pedersen con prueba OR y heurística de Fiat-Shamir (SHA-256) para demostrar que $m \in \{0, 1\}$.
+* **`urna_virtual.py`**: Suma homomórfica de boletas, recuperación del escrutinio por logaritmo discreto acotado y **auditoría pública independiente** (`auditar_eleccion`).
+* **`generar_votos.py` y `votos.txt`**: Generador de datos de entrada con distribución realista e inyección aleatoria de votos inválidos ($m \notin \{0, 1\}$).
+* **`prueba_votos.py`**: Script principal que ejecuta todo el flujo electoral, mide los tiempos de cómputo por etapa (`time.perf_counter`) y simula un ataque de alteración sobre la urna tras el cierre.
+
+### Requisitos y ejecución
+
+1. Instalar la librería de aritmética de precisión múltiple:
+   ```bash
+   pip install gmpy2
+   ```
+2. Asegurarse de que todos los archivos `.py` estén en la misma carpeta (sin sufijos como `_2`) y ejecutar el flujo completo:
+   ```bash
+   python prueba_votos.py
+   ```
+3. *(Opcional)* Para probar distintas escalas (`100`, `1.000` o `10.000` votantes), modifica los parámetros de `generar_votos_txt(...)` dentro de `prueba_votos.py`.
